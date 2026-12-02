@@ -159,6 +159,37 @@ python -m figures.factor
 python -m tests.cknn_tests
 ```
 
+## Parallel neighbor search (NGMM)
+
+`KoLesky.sparse_cholesky_torch.geometric_sparsity` batches nearest-neighbor
+queries across CPU workers. Existing callers use all cores by default:
+
+```python
+order, sparsity = geometric_sparsity(
+    x, ordering="random", max_neighbors=64,
+    workers=8, search_batch_size=256, progress=True,
+)
+```
+
+`KoLesky.cholesky_ngmm.cholesky_joint` and `cholesky_joint_subsample` also
+parallelize radius searches, including the larger subsampling candidate pattern.
+With `useMPI=True`, each rank searches a disjoint set of columns and all ranks
+receive the complete pattern before grouping/factorization. Each rank displays
+`Process rank/size neighbor search`, counting completed local columns, like the
+factorization progress bar. Without MPI, a single completed-column bar is shown.
+
+These entry points accept `neighbor_workers` and `search_batch_size`. By default,
+MPI uses one CPU worker per rank; non-MPI uses all cores. Set `neighbor_workers`
+to match the CPU resources allocated per process. The lower-level
+`cholesky_ngmm.sparsity_pattern` accepts `workers`, `search_batch_size`,
+`useMPI`, and `progress=False` to hide its bar.
+
+Suffix KD-tree rebuilds and triangular neighbor restrictions are retained.
+Nearest-neighbor query arrays are split further when adaptive searches request
+large numbers of candidates. Maximin ordering remains sequential; this change
+parallelizes neighbor search after ordering. MPI still stores the full pattern
+on each rank for compatibility with the existing factorization.
+
 ## Citation
 
 ```bibtex

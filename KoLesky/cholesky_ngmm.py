@@ -7,7 +7,12 @@ from tqdm import tqdm
 from scipy.spatial import KDTree, cKDTree
 import warnings
 
-SPARSITY_UPPER_LIM = 20000
+
+_limit = os.environ.get("SPARSITY_UPPER_LIM", "none").strip().lower()
+SPARSITY_UPPER_LIM = None if _limit == "none" else int(_limit)
+
+if SPARSITY_UPPER_LIM is not None and SPARSITY_UPPER_LIM < 1:
+    raise ValueError("SPARSITY_UPPER_LIM must be a positive integer or 'none'.")
 
 # script_dir = os.path.dirname(__file__)
 # # Append the directory to conditional-knn

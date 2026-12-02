@@ -9,15 +9,15 @@ import math
 
 import numpy as np
 import torch
-from scipy.spatial import cKDTree
 from torch import nn
 from torch.utils.checkpoint import checkpoint
-from tqdm import tqdm
+from .neighbor_search import capped_knn_sparsity
 
 
 def geometric_sparsity(x, max_neighbors=64, rho=2.0, p=2,
                        ordering="maximin", feature_dims=None,
-                       feature_scales=None, seed=0):
+                       feature_scales=None, seed=0, workers=-1,
+                       search_batch_size=256, progress=True):
     """Return (order, sparsity) in ordered coordinates.
 
     max_neighbors counts the diagonal. Maximin uses the CPU package's p-maximin
@@ -28,6 +28,8 @@ def geometric_sparsity(x, max_neighbors=64, rho=2.0, p=2,
     Existing compiled KoLesky extensions are needed only for maximin ordering.
     A suffix KD-tree is periodically rebuilt so query memory stays bounded by
     the remaining pool, rather than forming a full distance matrix.
+    Neighbor queries use CPU workers (-1 means all cores), in bounded batches.
+    Set progress=False to suppress the completed-column progress bar.
     """
     x = np.asarray(torch.as_tensor(x).detach().cpu(), dtype=np.float64)
     if x.ndim != 2 or not len(x) or not np.isfinite(x).all():
@@ -58,25 +60,9 @@ def geometric_sparsity(x, max_neighbors=64, rho=2.0, p=2,
     else:
         raise ValueError("ordering must be maximin, random, or natural.")
     features = features[order]
-    tree, offset, sparsity = cKDTree(features), 0, {}
-    for i in tqdm(range(len(x)), desc="Building sparsity pattern", disable=not tqdm):
-        if i - offset > (len(x) - offset) // 2:
-            tree, offset = cKDTree(features[i:]), i
-        wanted = min(int(max_neighbors) - 1, len(x) - i - 1)
-        count = min(tree.n, max(1, wanted + 1))
-        while True:
-            distances, indices = tree.query(features[i], k=count)
-            indices = np.atleast_1d(indices) + offset
-            distances = np.atleast_1d(distances)
-            valid = indices > i
-            rows, dist = indices[valid], distances[valid]
-            if len(rows) >= wanted or count == tree.n:
-                break
-            count = min(tree.n, 2 * count)
-        rows, dist = rows[:wanted], dist[:wanted]
-        if lengths is not None:
-            rows = rows[dist <= rho * lengths[i]]
-        sparsity[i] = [i] + sorted(rows.tolist())
+    sparsity = capped_knn_sparsity(
+        features, int(max_neighbors), lengths=lengths, rho=rho,
+        workers=workers, batch_size=search_batch_size, progress=progress)
     return np.asarray(order, dtype=np.int64), sparsity
 
 
