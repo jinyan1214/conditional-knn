@@ -14,6 +14,22 @@ def _validate_options(workers, batch_size):
         raise ValueError("search batch_size must be a positive integer.")
 
 
+def cap_column_neighbors(rows, column, max_neighbors):
+    """Cap a column, retaining its diagonal and the same subset on every rank.
+
+    A column-local seed and canonical candidate order make selection independent
+    of process RNG state, query ordering, CPU worker count and MPI ownership.
+    """
+    if max_neighbors is None or len(rows) <= max_neighbors:
+        return rows
+    warnings.warn("Sparsity pattern exceeds upper limit! selecting a reproducible subset.",
+                  UserWarning, stacklevel=2)
+    later = np.asarray(sorted(j for j in rows if j != column), dtype=np.int64)
+    chosen = np.random.default_rng(int(column)).choice(
+        later, max_neighbors - 1, replace=False)
+    return [int(column)] + sorted(chosen.tolist())
+
+
 def capped_knn_sparsity(features, max_neighbors=None, lengths=None, rho=2.0,
                         workers=-1, batch_size=256, progress=True,
                         max_query_entries=1_000_000):
@@ -123,14 +139,7 @@ def radius_sparsity(features, lengths, rho, *, workers=None, batch_size=256,
                     workers=workers, return_sorted=True)
                 for i, near in zip(columns, neighbors):
                     rows = [offset + j for j in near if offset + j >= i]
-                    if max_neighbors is not None and len(rows) > max_neighbors:
-                        warnings.warn("Sparsity pattern exceeds upper limit! randomly selecting subset.",
-                                      UserWarning)
-                        # A valid triangular factor must always retain its diagonal.
-                        later = np.asarray([j for j in rows if j != i])
-                        rows = [int(i)] + sorted(np.random.choice(
-                            later, max_neighbors - 1, replace=False).tolist())
-                    sparsity[int(i)] = rows
+                    sparsity[int(i)] = cap_column_neighbors(rows, i, max_neighbors)
                 bar.update(len(columns))
     if comm is not None:
         complete = {}

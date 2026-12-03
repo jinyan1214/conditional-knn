@@ -5,7 +5,6 @@ import scipy.sparse as sparse
 import scipy.linalg
 from tqdm import tqdm
 from scipy.spatial import KDTree, cKDTree
-import warnings
 
 
 _limit = os.environ.get("SPARSITY_UPPER_LIM", "none").strip().lower()
@@ -37,6 +36,7 @@ from .typehints import (
     Sparsity,
 )
 from .cholesky import __mult_cholesky, __cholesky_subsample
+from .neighbor_search import cap_column_neighbors
 
 def cholesky_joint(
     x_train: Points,
@@ -160,7 +160,12 @@ def __cholesky_kl(
 
 def sparsity_pattern(x: Points, lengths: LengthScales, rho: float,
                      debug: bool = False) -> Sparsity:
-    """Compute the sparity pattern given the ordered x."""
+    """Compute the sparsity pattern with an optional per-column factor cap.
+
+    Truncation retains the diagonal and uses a column-local seed so MPI ranks
+    build identical patterns regardless of their global random-number states.
+    The environment cap applies before supernode aggregation, not to Q = L L.T.
+    """
     # O(n log^2 n + n s)
     x_sub = x[:, 1:]  # exclude eq_id for distance calculation
     tree, offset, length_scale = cKDTree(x_sub), 0, lengths[0]
@@ -178,8 +183,6 @@ def sparsity_pattern(x: Points, lengths: LengthScales, rho: float,
             for j in tree.query_ball_point(x_sub[i], rho * lengths[i])
             if offset + j >= i
         ]
-        if len(sparsity[i]) > SPARSITY_UPPER_LIM:
-            warnings.warn("Sparsity pattern exceeds upper limit! randomly selecting subset.", UserWarning)
-            sparsity[i] = np.random.choice(sparsity[i], SPARSITY_UPPER_LIM, replace=False).tolist()
+        sparsity[i] = cap_column_neighbors(sparsity[i], i, SPARSITY_UPPER_LIM)
 
     return sparsity
