@@ -22,7 +22,7 @@ def cap_column_neighbors(rows, column, max_neighbors):
     """
     if max_neighbors is None or len(rows) <= max_neighbors:
         return rows
-    warnings.warn("Sparsity pattern exceeds upper limit! selecting a reproducible subset.",
+    warnings.warn(f"Sparsity pattern {len(rows)} exceeds upper limit ({max_neighbors})! selecting a reproducible subset.",
                   UserWarning, stacklevel=2)
     later = np.asarray(sorted(j for j in rows if j != column), dtype=np.int64)
     chosen = np.random.default_rng(int(column)).choice(
